@@ -44,6 +44,8 @@ class ApiController:
 - `class RoleResolver(Protocol)` — Protocol for resolving user roles from JWT claims.
 - `class JWKSClient` — Fetches and caches the JSON Web Key Set from the auth server.
 - `class AuthClientSettings` — Type-safe settings for the auth client, loaded from configuration sources.
+- `class SigningKey` — One private key; the key, never the token, decides the algorithm.
+- `load_keys(algorithm: str, key_dir: str)` — The signing key first, then the keys that are only accepted for verification.
 - `class AuthClientError(Exception)` — Base error for all pico-client-auth exceptions.
 - `class MissingTokenError(AuthClientError)` — No Bearer token found in the Authorization header.
 - `class TokenExpiredError(AuthClientError)` — The JWT token has expired.
