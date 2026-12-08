@@ -233,13 +233,12 @@ def test_set_and_get():
 
 ## Testing Post-Quantum (ML-DSA) Tokens
 
-PQC test fixtures are available in conftest.py and skip automatically when liboqs is not installed:
+The test suite generates real ML-DSA keys with `cryptography` (fixtures in `conftest.py`):
 
 ```python
 import pytest
 
 def test_mldsa65_token(mldsa65_keypair, mldsa65_jwk_dict, make_pqc_token):
-    oqs = pytest.importorskip("oqs")
     public_key, secret_key = mldsa65_keypair
 
     token = make_pqc_token(secret_key, algorithm="ML-DSA-65", kid="pqc-key-65")
@@ -270,8 +269,6 @@ Available PQC fixtures:
 | `mldsa87_jwk_dict` | AKP JWK dict for the ML-DSA-87 key |
 | `make_pqc_token` | Factory: `make_pqc_token(secret_key, algorithm="ML-DSA-65", ...)` |
 
-Run PQC tests in Docker: `make pqc-test`
-
 ---
 
 ## Common Testing Pitfalls
@@ -282,4 +279,3 @@ Run PQC tests in Docker: `make pqc-test`
 | SecurityContext leaks between tests | Missing `clear()` | Add `SecurityContext.clear()` in a fixture with `autouse=True` |
 | Expired token errors | Test token uses real time | Ensure `exp` is set far in the future |
 | Wrong issuer/audience | Settings don't match `make_token` | Align `issuer`/`audience` in both |
-| PQC tests not running | liboqs not installed | Use `make pqc-test` or `tox -e pqc-py312` with liboqs |

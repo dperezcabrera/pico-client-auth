@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta, timezone
 import jwt
 import pytest
 from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.hazmat.primitives.asymmetric import mldsa, rsa
 
 
 @pytest.fixture(scope="session")
@@ -116,22 +116,16 @@ def _b64url_encode(data: bytes) -> str:
 
 @pytest.fixture(scope="session")
 def mldsa65_keypair():
-    """Generate an ML-DSA-65 key pair. Skips if liboqs is not installed."""
-    oqs = pytest.importorskip("oqs")
-    sig = oqs.Signature("ML-DSA-65")
-    public_key = sig.generate_keypair()
-    secret_key = sig.export_secret_key()
-    return public_key, secret_key
+    """``(public_key_bytes, private_key)`` for ML-DSA-65."""
+    private_key = mldsa.MLDSA65PrivateKey.generate()
+    return private_key.public_key().public_bytes_raw(), private_key
 
 
 @pytest.fixture(scope="session")
 def mldsa87_keypair():
-    """Generate an ML-DSA-87 key pair. Skips if liboqs is not installed."""
-    oqs = pytest.importorskip("oqs")
-    sig = oqs.Signature("ML-DSA-87")
-    public_key = sig.generate_keypair()
-    secret_key = sig.export_secret_key()
-    return public_key, secret_key
+    """``(public_key_bytes, private_key)`` for ML-DSA-87."""
+    private_key = mldsa.MLDSA87PrivateKey.generate()
+    return private_key.public_key().public_bytes_raw(), private_key
 
 
 @pytest.fixture(scope="session")
@@ -161,10 +155,9 @@ def mldsa87_jwk_dict(mldsa87_keypair):
 @pytest.fixture(scope="session")
 def make_pqc_token():
     """Factory that creates ML-DSA signed JWT tokens."""
-    oqs = pytest.importorskip("oqs")
 
     def _make(
-        secret_key: bytes,
+        secret_key,
         algorithm: str = "ML-DSA-65",
         sub="user-123",
         email="user@example.com",
@@ -201,8 +194,7 @@ def make_pqc_token():
         payload_b64 = _b64url_encode(json.dumps(payload, separators=(",", ":")).encode())
         signing_input = f"{header_b64}.{payload_b64}".encode("ascii")
 
-        sig = oqs.Signature(algorithm, secret_key)
-        signature = sig.sign(signing_input)
+        signature = secret_key.sign(signing_input)
         signature_b64 = _b64url_encode(signature)
 
         return f"{header_b64}.{payload_b64}.{signature_b64}"

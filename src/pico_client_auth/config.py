@@ -26,7 +26,7 @@ class AuthClientSettings:
     audience: str = ""
     jwks_ttl_seconds: int = 300
     jwks_endpoint: str = ""
-    accepted_algorithms: tuple[str, ...] = ("RS256",)
+    accepted_algorithms: tuple[str, ...] = ("ML-DSA-87", "ML-DSA-65", "RS256")
     # ── Revocation denylist (jti) ────────────────────────────────
     # Endpoint the validator polls to refresh its local cache of
     # revoked JWT IDs. Empty disables the check entirely (back to

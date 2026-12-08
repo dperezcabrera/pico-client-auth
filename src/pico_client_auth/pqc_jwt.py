@@ -1,35 +1,28 @@
-"""ML-DSA (post-quantum) JWT decode and verification.
+"""ML-DSA (post-quantum) JWT verification, RFC 9964.
 
-Provides custom JWT verification for ML-DSA-65 and ML-DSA-87 signatures,
-since PyJWT does not support post-quantum algorithms.
-
-Requires the ``liboqs-python`` package (install via the ``pqc`` extra).
+PyJWT does not support ML-DSA, so the compact JWS is parsed here and the
+signature is verified with ``cryptography``.
 """
 
 import base64
 import json
+import re
 import time
+
+from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
+from cryptography.hazmat.primitives.asymmetric import mldsa
 
 from .errors import AuthConfigurationError, TokenExpiredError, TokenInvalidError
 
-_SUPPORTED_ALGORITHMS = ("ML-DSA-65", "ML-DSA-87")
+_PUBLIC_KEYS = {"ML-DSA-65": mldsa.MLDSA65PublicKey, "ML-DSA-87": mldsa.MLDSA87PublicKey}
+ALGORITHMS = tuple(_PUBLIC_KEYS)
 
 
-def _b64url_decode(data: str) -> bytes:
-    """Decode a base64url-encoded string (with or without padding)."""
-    padded = data + "=" * (4 - len(data) % 4)
-    return base64.urlsafe_b64decode(padded)
-
-
-def _import_oqs():
-    """Lazy-import oqs, raising AuthConfigurationError if not installed."""
-    try:
-        import oqs
-    except ImportError as exc:
-        raise AuthConfigurationError(
-            "liboqs-python is required for ML-DSA verification. Install it with: pip install pico-client-auth[pqc]"
-        ) from exc
-    return oqs
+def b64url_decode(data: str) -> bytes:
+    """Strict base64url decode; characters outside the alphabet are an error, not ignored."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]*={0,2}", data):
+        raise ValueError("invalid base64url data")
+    return base64.urlsafe_b64decode(data + "=" * (-len(data) % 4))
 
 
 def _split_token(token: str) -> tuple[str, str, str]:
@@ -43,20 +36,22 @@ def _split_token(token: str) -> tuple[str, str, str]:
 def _decode_json_part(b64_data: str, label: str) -> dict:
     """Base64url-decode and JSON-parse a JWT segment."""
     try:
-        return json.loads(_b64url_decode(b64_data))
+        return json.loads(b64url_decode(b64_data))
     except Exception as exc:
         raise TokenInvalidError(f"Invalid JWT {label}: {exc}") from exc
 
 
-def _verify_signature(oqs, algorithm: str, signing_input: bytes, signature: bytes, public_key_bytes: bytes) -> None:
-    """Verify an ML-DSA signature, raising on failure."""
-    verifier = oqs.Signature(algorithm)
+def verify_signature(algorithm: str, signing_input: bytes, signature_b64: str, public_key_bytes: bytes) -> None:
+    """Verify an ML-DSA signature (empty context, as RFC 9964 requires)."""
     try:
-        is_valid = verifier.verify(signing_input, signature, public_key_bytes)
-    except Exception as exc:
+        key = _PUBLIC_KEYS[algorithm].from_public_bytes(public_key_bytes)
+        key.verify(b64url_decode(signature_b64), signing_input)
+    except InvalidSignature as exc:
+        raise TokenInvalidError("Invalid signature") from exc
+    except UnsupportedAlgorithm as exc:
+        raise AuthConfigurationError(f"This cryptography build has no {algorithm} (needs OpenSSL 3.5+)") from exc
+    except ValueError as exc:
         raise TokenInvalidError(f"Signature verification failed: {exc}") from exc
-    if not is_valid:
-        raise TokenInvalidError("Invalid signature")
 
 
 def _validate_claims(claims: dict, issuer: str, audience: str) -> None:
@@ -111,12 +106,11 @@ def decode_and_verify(
         TokenInvalidError: If the token is malformed, has a bad signature,
             or fails issuer/audience validation.
         TokenExpiredError: If the token has expired.
-        AuthConfigurationError: If liboqs-python is not installed.
+        AuthConfigurationError: If the ``cryptography`` build lacks ML-DSA.
     """
-    if algorithm not in _SUPPORTED_ALGORITHMS:
+    if algorithm not in ALGORITHMS:
         raise TokenInvalidError(f"Unsupported PQC algorithm: {algorithm}")
 
-    oqs = _import_oqs()
     header_b64, payload_b64, signature_b64 = _split_token(token)
 
     header = _decode_json_part(header_b64, "header")
@@ -124,7 +118,7 @@ def decode_and_verify(
         raise TokenInvalidError(f"Algorithm mismatch: expected {algorithm}, got {header.get('alg')}")
 
     signing_input = f"{header_b64}.{payload_b64}".encode("ascii")
-    _verify_signature(oqs, algorithm, signing_input, _b64url_decode(signature_b64), public_key_bytes)
+    verify_signature(algorithm, signing_input, signature_b64, public_key_bytes)
 
     claims = _decode_json_part(payload_b64, "payload")
     _validate_claims(claims, issuer, audience)

@@ -12,6 +12,7 @@ Public API:
     Helpers: scope_matches, any_scope_matches
     Protocols: RoleResolver
     Replaceable components: JWKSClient
+    Issuer keys: SigningKey, load_keys
     Configuration: AuthClientSettings
     Errors: AuthClientError, MissingTokenError, TokenExpiredError,
             TokenInvalidError, InsufficientPermissionsError,
@@ -30,6 +31,7 @@ from .errors import (
     TokenInvalidError,
 )
 from .jwks_client import JWKSClient
+from .keys import SigningKey, load_keys
 from .models import TokenClaims
 from .role_resolver import RoleResolver
 from .scope import any_scope_matches, requires_scope, scope_matches
@@ -49,6 +51,8 @@ __all__ = [
     "RoleResolver",
     "JWKSClient",
     "AuthClientSettings",
+    "SigningKey",
+    "load_keys",
     "AuthClientError",
     "MissingTokenError",
     "TokenExpiredError",

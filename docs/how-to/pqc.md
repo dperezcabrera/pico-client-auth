@@ -4,168 +4,53 @@ This guide covers enabling ML-DSA-65 and ML-DSA-87 post-quantum signature verifi
 
 ---
 
-## Prerequisites
+## Nothing to Install
 
-- Python 3.11+ (tested on 3.11, 3.12, 3.13 and 3.14)
-- `liboqs` C library installed on the system
-- `liboqs-python` Python bindings
+`cryptography >= 48` is a regular dependency and its wheels include ML-DSA, so there is no C library to build. The `pqc` extra is now empty and only kept so existing `pip install pico-client-auth[pqc]` commands keep working. If your `cryptography` was built against an OpenSSL older than 3.5, ML-DSA tokens raise `AuthConfigurationError`.
 
 ---
 
-## Step 1: Install the PQC Extra
+## Step 1: Serve ML-DSA Keys via JWKS
 
-```bash
-pip install pico-client-auth[pqc]
-```
-
-This installs `liboqs-python`, which provides Python bindings for the Open Quantum Safe liboqs C library.
-
-> **Note**: `liboqs-python` requires the `liboqs` C library to be installed on the system. On systems where it's not available via package manager, build it from source (see [Docker Setup](#docker-setup) below).
-
----
-
-## Step 2: Configure Accepted Algorithms
-
-Add ML-DSA algorithms to `accepted_algorithms` in your configuration:
-
-```yaml
-# application.yaml
-auth_client:
-  issuer: https://auth.example.com
-  audience: my-api
-  accepted_algorithms:
-    - RS256
-    - ML-DSA-65
-```
-
-Supported algorithms:
-
-| Algorithm | NIST Level | Key Size | Signature Size |
-|-----------|-----------|----------|----------------|
-| `ML-DSA-65` | Level 3 (minimum recommended) | 1,952 bytes | 3,309 bytes |
-| `ML-DSA-87` | Level 5 (highest) | 2,592 bytes | 4,627 bytes |
-
----
-
-## Step 3: Serve ML-DSA Keys via JWKS
-
-Your auth server's JWKS endpoint must serve ML-DSA public keys using the `AKP` key type (per [draft-ietf-cose-dilithium](https://datatracker.ietf.org/doc/draft-ietf-cose-dilithium/)):
+Keys use the `AKP` key type from [RFC 9964](https://www.rfc-editor.org/rfc/rfc9964):
 
 ```json
 {
   "keys": [
     {
-      "kty": "RSA",
-      "kid": "rsa-key-1",
-      "alg": "RS256",
-      "n": "...",
-      "e": "AQAB"
-    },
-    {
       "kty": "AKP",
       "kid": "pqc-key-1",
-      "alg": "ML-DSA-65",
+      "alg": "ML-DSA-87",
       "pub": "<base64url-encoded raw public key bytes>"
     }
   ]
 }
 ```
 
----
+`kty` must be `AKP` and `alg` must equal the token header, otherwise the token is rejected.
 
-## How It Works
+| Algorithm | NIST Level | Public Key | Signature |
+|-----------|-----------|----------|----------------|
+| `ML-DSA-65` | 3 | 1,952 bytes | 3,309 bytes |
+| `ML-DSA-87` | 5 | 2,592 bytes | 4,627 bytes |
 
-When a JWT arrives, `TokenValidator` reads the `alg` header and dispatches:
-
-1. **RS256** tokens are verified via PyJWT (existing path)
-2. **ML-DSA-65 / ML-DSA-87** tokens are verified via `pqc_jwt` using liboqs
-3. Tokens with algorithms **not** in `accepted_algorithms` are rejected with `TokenInvalidError`
-
-The dispatch is transparent — `SecurityContext`, `@requires_role`, `@requires_group`, and all other features work identically regardless of algorithm.
+ML-DSA-44 is not supported.
 
 ---
 
-## Graceful Degradation
+## Step 2: Migrate and Close RS256
 
-If `liboqs-python` is not installed but an ML-DSA token arrives, `AuthConfigurationError` is raised with a clear message:
-
-```
-liboqs-python is required for ML-DSA verification.
-Install it with: pip install pico-client-auth[pqc]
-```
-
-RS256 tokens continue to work without liboqs.
-
----
-
-## Docker Setup
-
-For environments where liboqs is not available via package manager, build from source:
-
-```dockerfile
-FROM python:3.14-slim
-
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    cmake gcc g++ git ninja-build && \
-    rm -rf /var/lib/apt/lists/*
-
-RUN git clone --depth=1 https://github.com/open-quantum-safe/liboqs /tmp/liboqs && \
-    cmake -S /tmp/liboqs -B /tmp/liboqs/build \
-        -GNinja -DBUILD_SHARED_LIBS=ON -DOQS_BUILD_ONLY_LIB=ON && \
-    cmake --build /tmp/liboqs/build --parallel $(nproc) && \
-    cmake --install /tmp/liboqs/build && \
-    ldconfig && rm -rf /tmp/liboqs
-
-RUN pip install pico-client-auth[pqc]
-```
-
----
-
-## Testing PQC Tokens
-
-PQC test fixtures are provided in conftest.py (skip automatically when liboqs is not installed):
-
-```python
-import pytest
-
-def test_mldsa65_token(mldsa65_keypair, make_pqc_token):
-    oqs = pytest.importorskip("oqs")
-    public_key, secret_key = mldsa65_keypair
-    token = make_pqc_token(secret_key, algorithm="ML-DSA-65")
-    # Use token in your test...
-```
-
-Run PQC tests via Docker:
-
-```bash
-make pqc-test
-```
-
-Or via tox (requires liboqs installed locally):
-
-```bash
-tox -e pqc-py312
-```
-
----
-
-## Migration Strategy
-
-A typical migration path from RS256 to ML-DSA:
-
-1. **Phase 1**: Add `ML-DSA-65` to `accepted_algorithms` alongside `RS256`
-2. **Phase 2**: Auth server issues ML-DSA tokens for new clients, RS256 for existing
-3. **Phase 3**: All clients migrated — remove `RS256` from `accepted_algorithms`
+The default `accepted_algorithms` is `ML-DSA-87`, `ML-DSA-65` and `RS256`, so a client needs no configuration while the issuer switches over. While RS256 stays accepted, anyone able to forge an RSA signature gets in, so once the last RS256 token has expired narrow the list:
 
 ```yaml
-# Phase 1: Accept both
 auth_client:
   accepted_algorithms:
-    - RS256
-    - ML-DSA-65
-
-# Phase 3: PQC only
-auth_client:
-  accepted_algorithms:
-    - ML-DSA-65
+    - ML-DSA-87
 ```
+
+---
+
+## Deployment Notes
+
+- An ML-DSA-87 token is about 6 KB. Check header limits in proxies (nginx allows 8 KB per header line by default).
+- This covers token signatures only. Post-quantum key exchange for TLS is configured in your server or proxy, not in this library.

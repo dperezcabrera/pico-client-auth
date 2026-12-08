@@ -8,6 +8,23 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## v0.8.0 — Native post-quantum tokens (2026-12-08)
+
+### Added
+
+- `load_keys` and `SigningKey`, the issuer side of the algorithms this library verifies: ML-DSA-65/87 and RS256 signing keys with thumbprint `kid`, optional persistence and verification-only previous keys.
+
+### Changed
+
+- ML-DSA verification uses `cryptography` (now a direct dependency, `>= 48`) instead of liboqs. Nothing has to be built; the `pqc` extra is empty.
+- Default `accepted_algorithms` is `ML-DSA-87`, `ML-DSA-65`, `RS256` (was `RS256` only).
+- An unknown `kid` forces a JWKS refresh at most once every 10 seconds.
+
+### Security
+
+- ML-DSA keys must declare `kty: AKP` and the same `alg` as the token; keys without them are no longer accepted.
+- base64url segments of ML-DSA tokens are decoded strictly.
+
 ## v0.7.1 — Dependency floors match the test suite (2026-09-29)
 
 ### Fixed

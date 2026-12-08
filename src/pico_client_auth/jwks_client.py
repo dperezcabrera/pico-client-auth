@@ -12,6 +12,8 @@ from .config import AuthClientSettings
 logger = logging.getLogger(__name__)
 
 _LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
+# SECURITY: an unknown kid is attacker-controlled; do not let it drive one fetch per request.
+_MIN_FORCED_REFRESH_SECONDS = 10.0
 
 
 def _require_https(url: str) -> None:
@@ -42,6 +44,7 @@ class JWKSClient:
         self._settings = settings
         self._keys: dict = {}
         self._fetched_at: float = 0.0
+        self._forced_at: float = float("-inf")
         self._endpoint = settings.jwks_endpoint or f"{settings.issuer.rstrip('/')}/api/v1/auth/jwks"
 
     def _is_expired(self) -> bool:
@@ -77,9 +80,11 @@ class JWKSClient:
         if kid in self._keys:
             return self._keys[kid]
 
-        # Key not found — might be key rotation, force refresh once
-        await self._fetch_keys()
-        if kid in self._keys:
-            return self._keys[kid]
+        # Key not found — might be key rotation, force a refresh (rate limited)
+        if time.monotonic() - self._forced_at >= _MIN_FORCED_REFRESH_SECONDS:
+            self._forced_at = time.monotonic()
+            await self._fetch_keys()
+            if kid in self._keys:
+                return self._keys[kid]
 
         raise KeyError(f"Key ID '{kid}' not found in JWKS")

@@ -17,8 +17,6 @@ from .revocation_cache import RevocationCache
 
 logger = logging.getLogger(__name__)
 
-_PQC_ALGORITHMS = ("ML-DSA-65", "ML-DSA-87")
-
 
 def _get_unverified_headers(token: str) -> dict:
     """Decode JWT header without any library dependency on algorithm support."""
@@ -75,7 +73,7 @@ class TokenValidator:
         if alg not in self._settings.accepted_algorithms:
             raise TokenInvalidError(f"Algorithm '{alg}' is not accepted")
 
-        if alg in _PQC_ALGORITHMS:
+        if alg in pqc_jwt.ALGORITHMS:
             raw_claims = await self._validate_pqc(token, headers, alg)
         else:
             raw_claims = await self._validate_rsa(token, headers)
@@ -112,7 +110,7 @@ class TokenValidator:
             asymmetric_algorithms = [
                 a
                 for a in self._settings.accepted_algorithms
-                if a not in _PQC_ALGORITHMS and not a.upper().startswith("HS")
+                if a not in pqc_jwt.ALGORITHMS and not a.upper().startswith("HS")
             ]
 
             return jwt.decode(
@@ -130,19 +128,21 @@ class TokenValidator:
             raise TokenInvalidError(f"Invalid token: {exc}") from exc
 
     async def _validate_pqc(self, token: str, headers: dict, alg: str) -> dict:
-        """Validate an ML-DSA JWT using liboqs."""
+        """Validate an ML-DSA JWT against an ``AKP`` key."""
         try:
             kid = headers.get("kid", "")
             jwk = await self._jwks_client.get_key(kid)
         except KeyError as exc:
             raise TokenInvalidError(f"Invalid token: {exc}") from exc
 
-        pub_b64 = jwk.get("pub", "")
-        if not pub_b64:
-            raise TokenInvalidError("JWK missing 'pub' field for ML-DSA key")
+        # SECURITY: the key, not the token, says which algorithm it is for.
+        if jwk.get("kty") != "AKP" or jwk.get("alg") != alg:
+            raise TokenInvalidError(f"JWK '{kid}' is not an {alg} key")
 
-        padded = pub_b64 + "=" * (4 - len(pub_b64) % 4)
-        public_key_bytes = base64.urlsafe_b64decode(padded)
+        try:
+            public_key_bytes = pqc_jwt.b64url_decode(jwk["pub"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise TokenInvalidError("JWK has a missing or invalid 'pub' field") from exc
 
         return pqc_jwt.decode_and_verify(
             token,

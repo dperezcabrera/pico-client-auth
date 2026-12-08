@@ -189,7 +189,6 @@ class TestPQCEndToEnd:
     @pytest.mark.asyncio
     async def test_mldsa65_token_through_middleware(self, mldsa65_keypair, mldsa65_jwk_dict, make_pqc_token):
         """ML-DSA-65 token works end-to-end through the middleware."""
-        oqs = pytest.importorskip("oqs")
         _, secret_key = mldsa65_keypair
         token = make_pqc_token(secret_key, algorithm="ML-DSA-65", kid="pqc-key-65")
 
@@ -220,7 +219,6 @@ class TestPQCEndToEnd:
     @pytest.mark.asyncio
     async def test_mldsa_token_rejected_when_not_accepted(self, mldsa65_keypair, mldsa65_jwk_dict, make_pqc_token):
         """ML-DSA token is rejected when only RS256 is in accepted_algorithms."""
-        oqs = pytest.importorskip("oqs")
         _, secret_key = mldsa65_keypair
         token = make_pqc_token(secret_key, algorithm="ML-DSA-65", kid="pqc-key-65")
 

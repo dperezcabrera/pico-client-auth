@@ -232,12 +232,14 @@ flowchart TD
     C -->|No| R[Reject — TokenInvalidError]
     C -->|Yes| D{Algorithm type}
     D -->|RS256| J[PyJWT path]
-    D -->|ML-DSA-65 / ML-DSA-87| P[pqc_jwt path via liboqs]
+    D -->|ML-DSA-65 / ML-DSA-87| P[pqc_jwt path via cryptography]
     J --> V[Validated claims]
     P --> V
 ```
 
-ML-DSA tokens use the JOSE `AKP` key type with base64url-encoded raw public keys. The `pqc_jwt` module lazy-imports `oqs` and raises `AuthConfigurationError` if liboqs is not installed.
+ML-DSA tokens follow RFC 9964: JOSE `AKP` keys with base64url-encoded raw public keys. The JWK must declare `kty: AKP` and the same `alg` as the token header, so the key and not the token decides the algorithm. `pqc_jwt` verifies with `cryptography`; a build without ML-DSA raises `AuthConfigurationError`.
+
+A token with an unknown `kid` forces a JWKS refresh at most once every 10 seconds, so a newly rotated key can take that long to be picked up if another unknown `kid` arrived just before.
 
 ## Stability and versioning
 

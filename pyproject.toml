@@ -43,11 +43,13 @@ dependencies = [
     "pico-ioc >= 2.3.3",
     "pico-fastapi >= 0.3.1",
     "PyJWT[crypto] >= 2.9.0",
+    "cryptography >= 48",
     "httpx >= 0.28",
 ]
 
 [project.optional-dependencies]
-pqc = ["liboqs-python >= 0.11.0"]
+# empty since ML-DSA comes from cryptography; kept so [pqc] installs do not break
+pqc = []
 
 [project.urls]
 Homepage = "https://github.com/dperezcabrera/pico-client-auth"

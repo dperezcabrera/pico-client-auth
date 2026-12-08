@@ -48,7 +48,7 @@
 - Extensible `RoleResolver` protocol
 - Fail-fast startup if issuer/audience are missing
 - Auto-discovered via `pico_boot.modules` entry point
-- **Post-quantum ready**: ML-DSA-65 / ML-DSA-87 signature verification (optional `pqc` extra)
+- **Post-quantum ready**: ML-DSA-65 / ML-DSA-87 verification out of the box, no system library to build
 
 ---
 
@@ -56,9 +56,6 @@
 
 ```bash
 pip install pico-client-auth
-
-# With post-quantum (ML-DSA) support
-pip install pico-client-auth[pqc]
 ```
 
 ---
@@ -221,6 +218,25 @@ No subclassing: `JWKSClient` is the container key, and any component providing `
 
 ---
 
+## Issuer Keys *(v0.8.0+)*
+
+For the side that issues tokens, the same algorithms are available for signing:
+
+```python
+from pico_client_auth import load_keys
+
+signing, *previous = load_keys("ML-DSA-87", "/var/lib/auth/keys")
+token = signing.sign({"sub": "u1", "iss": "https://auth.example.com", "aud": "my-api", "exp": 4_000_000_000})
+claims = signing.verify(token, audience="my-api", issuer="https://auth.example.com")
+jwks = {"keys": [key.jwk for key in (signing, *previous)]}
+```
+
+- `signing.pem` in the directory signs and is created (PKCS8, mode 0600) if missing; other `*.pem` files only verify, which is how keys are rotated. An empty directory argument keeps one key in memory.
+- Algorithms: `ML-DSA-87`, `ML-DSA-65`, `RS256`. The `kid` is the RFC 7638 thumbprint.
+- `verify` raises `jwt.PyJWTError` subclasses.
+
+---
+
 ## Configuration
 
 | Key | Default | Description |
@@ -230,7 +246,7 @@ No subclassing: `JWKSClient` is the container key, and any component providing `
 | `auth_client.audience` | `""` | Expected JWT audience (`aud` claim) |
 | `auth_client.jwks_ttl_seconds` | `300` | JWKS cache TTL in seconds |
 | `auth_client.jwks_endpoint` | `""` | JWKS URL (default: `{issuer}/api/v1/auth/jwks`) |
-| `auth_client.accepted_algorithms` | `["RS256"]` | List of accepted JWT signing algorithms |
+| `auth_client.accepted_algorithms` | `["ML-DSA-87", "ML-DSA-65", "RS256"]` | List of accepted JWT signing algorithms |
 | `auth_client.revocation_endpoint` | `""` | `jti` denylist URL to poll. Empty = revocation disabled |
 | `auth_client.revocation_ttl_seconds` | `15` | Poll interval / worst-case revokereject window |
 | `auth_client.revocation_bearer` | `""` | Optional bearer token for the revocation endpoint |
@@ -264,23 +280,25 @@ For full e2e testing with mock JWKS and signed tokens, see the [Testing Guide](h
 
 ## Post-Quantum (ML-DSA) Support
 
-pico-client-auth supports ML-DSA-65 (NIST Level 3) and ML-DSA-87 (NIST Level 5) post-quantum signature verification via the optional `pqc` extra.
+ML-DSA-65 and ML-DSA-87 tokens ([RFC 9964](https://www.rfc-editor.org/rfc/rfc9964)) are accepted by default, alongside RS256. Verification uses `cryptography >= 48`; there is nothing else to install.
+
+The JWKS key must declare the algorithm it is for:
+
+- **kty**: `"AKP"`
+- **alg**: `"ML-DSA-65"` or `"ML-DSA-87"`, equal to the token header
+- **pub**: base64url-encoded raw public key
+
+Once your issuer signs only ML-DSA, drop RS256 so a forged classical signature cannot be used:
 
 ```yaml
 auth_client:
   issuer: https://auth.example.com
   audience: my-api
   accepted_algorithms:
-    - RS256
-    - ML-DSA-65
+    - ML-DSA-87
 ```
 
-ML-DSA tokens use the [draft-ietf-cose-dilithium](https://datatracker.ietf.org/doc/draft-ietf-cose-dilithium/) JOSE standard:
-- **kty**: `"AKP"` (Algorithm Key Pair)
-- **alg**: `"ML-DSA-65"` or `"ML-DSA-87"`
-- **pub**: base64url-encoded raw public key
-
-Requires `liboqs-python` (installed automatically with `pip install pico-client-auth[pqc]`). When liboqs is not installed, ML-DSA tokens are rejected with `AuthConfigurationError`.
+An ML-DSA-87 token is about 6 KB: check header size limits in your proxies.
 
 ---
 
@@ -288,7 +306,7 @@ Requires `liboqs-python` (installed automatically with `pip install pico-client-
 
 - `AuthFastapiConfigurer` (priority=10) registers as an inner middleware
 - Every request: extract Bearer token  validate JWT via JWKS  resolve roles  populate SecurityContext
-- Algorithm dispatch: RS256 tokens use PyJWT, ML-DSA tokens use liboqs
+- Algorithm dispatch: RS256 tokens use PyJWT, ML-DSA tokens use `cryptography`
 - `@allow_anonymous` endpoints skip validation entirely
 - `@requires_role` endpoints check resolved roles, return 403 if missing
 - `@requires_group` endpoints check group membership, return 403 if missing

@@ -1,10 +1,8 @@
 """Tests for TokenValidator."""
 
 import base64
-import json
-import time
 from datetime import timedelta
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -147,7 +145,6 @@ class TestPQCDispatch:
     @pytest.mark.asyncio
     async def test_mldsa65_dispatches_to_pqc(self, mldsa65_keypair, mldsa65_jwk_dict, make_pqc_token):
         """ML-DSA-65 token is routed through pqc_jwt validation."""
-        oqs = pytest.importorskip("oqs")
         _, secret_key = mldsa65_keypair
         token = make_pqc_token(secret_key, algorithm="ML-DSA-65", kid="pqc-key-65")
 
@@ -170,7 +167,6 @@ class TestPQCDispatch:
     @pytest.mark.asyncio
     async def test_mldsa87_dispatches_to_pqc(self, mldsa87_keypair, mldsa87_jwk_dict, make_pqc_token):
         """ML-DSA-87 token is routed through pqc_jwt validation."""
-        oqs = pytest.importorskip("oqs")
         _, secret_key = mldsa87_keypair
         token = make_pqc_token(secret_key, algorithm="ML-DSA-87", kid="pqc-key-87")
 
@@ -199,108 +195,46 @@ class TestPQCDispatch:
         assert raw["iss"] == "https://auth.example.com"
 
 
-def _b64url_encode(data: bytes) -> str:
-    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+def _pqc_validator(jwk, **settings_overrides):
+    jwks = AsyncMock(spec=JWKSClient)
+    jwks.get_key = AsyncMock(return_value=jwk)
+    settings = AuthClientSettings(issuer="https://auth.example.com", audience="my-api", **settings_overrides)
+    return TokenValidator(settings=settings, jwks_client=jwks, revocation_cache=_no_revocations())
 
 
-def _make_pqc_token_raw(alg="ML-DSA-65", kid="pqc-key-65", **payload_overrides) -> str:
-    header = {"alg": alg, "typ": "JWT", "kid": kid}
-    payload = {
-        "sub": "user-123",
-        "email": "user@example.com",
-        "role": "admin",
-        "org_id": "org-1",
-        "jti": "token-abc",
-        "iss": "https://auth.example.com",
-        "aud": "my-api",
-        "iat": int(time.time()),
-        "exp": int(time.time()) + 3600,
-        "groups": [],
-    }
-    payload.update(payload_overrides)
-    h = _b64url_encode(json.dumps(header, separators=(",", ":")).encode())
-    p = _b64url_encode(json.dumps(payload, separators=(",", ":")).encode())
-    s = _b64url_encode(b"fake-signature")
-    return f"{h}.{p}.{s}"
-
-
-def _pqc_settings(**overrides):
-    defaults = dict(
-        enabled=True,
-        issuer="https://auth.example.com",
-        audience="my-api",
-        jwks_ttl_seconds=300,
-        jwks_endpoint="https://auth.example.com/api/v1/auth/jwks",
-        accepted_algorithms=("RS256", "ML-DSA-65", "ML-DSA-87"),
-    )
-    defaults.update(overrides)
-    return AuthClientSettings(**defaults)
-
-
-class TestPQCDispatchMocked:
-    """PQC dispatch tests using mocked oqs (no liboqs required)."""
+class TestPQCKeyBinding:
+    @pytest.mark.asyncio
+    async def test_accepted_with_default_settings(self, mldsa87_keypair, mldsa87_jwk_dict, make_pqc_token):
+        token = make_pqc_token(mldsa87_keypair[1], algorithm="ML-DSA-87", kid="pqc-key-87")
+        claims, _ = await _pqc_validator(mldsa87_jwk_dict).validate(token)
+        assert claims.sub == "user-123"
 
     @pytest.mark.asyncio
-    async def test_pqc_valid_token(self):
-        mock_verifier = MagicMock()
-        mock_verifier.verify.return_value = True
-        mock_oqs = MagicMock()
-        mock_oqs.Signature.return_value = mock_verifier
-
-        pub_bytes = b"fake-public-key"
-        jwk = {"kty": "AKP", "kid": "pqc-key-65", "alg": "ML-DSA-65", "pub": _b64url_encode(pub_bytes)}
-        mock_jwks = AsyncMock(spec=JWKSClient)
-        mock_jwks.get_key = AsyncMock(return_value=jwk)
-
-        token = _make_pqc_token_raw()
-        validator = TokenValidator(settings=_pqc_settings(), jwks_client=mock_jwks, revocation_cache=_no_revocations())
-
-        with patch.dict("sys.modules", {"oqs": mock_oqs}):
-            claims, raw = await validator.validate(token)
-            assert claims.sub == "user-123"
-            assert claims.email == "user@example.com"
+    @pytest.mark.parametrize("change", [{"alg": "ML-DSA-87"}, {"alg": None}, {"kty": "RSA"}, {"kty": None}])
+    async def test_jwk_must_match_token_algorithm(self, change, mldsa65_keypair, mldsa65_jwk_dict, make_pqc_token):
+        token = make_pqc_token(mldsa65_keypair[1])
+        with pytest.raises(TokenInvalidError, match="is not an ML-DSA-65 key"):
+            await _pqc_validator({**mldsa65_jwk_dict, **change}).validate(token)
 
     @pytest.mark.asyncio
-    async def test_pqc_missing_pub_field(self):
-        jwk = {"kty": "AKP", "kid": "pqc-key-65", "alg": "ML-DSA-65"}
-        mock_jwks = AsyncMock(spec=JWKSClient)
-        mock_jwks.get_key = AsyncMock(return_value=jwk)
-
-        token = _make_pqc_token_raw()
-        validator = TokenValidator(settings=_pqc_settings(), jwks_client=mock_jwks, revocation_cache=_no_revocations())
-
+    @pytest.mark.parametrize("pub", [None, 7, "not base64!"])
+    async def test_bad_pub_field(self, pub, mldsa65_keypair, mldsa65_jwk_dict, make_pqc_token):
+        token = make_pqc_token(mldsa65_keypair[1])
         with pytest.raises(TokenInvalidError, match="pub"):
-            await validator.validate(token)
+            await _pqc_validator({**mldsa65_jwk_dict, "pub": pub}).validate(token)
 
     @pytest.mark.asyncio
-    async def test_pqc_unknown_kid(self):
-        mock_jwks = AsyncMock(spec=JWKSClient)
-        mock_jwks.get_key = AsyncMock(side_effect=KeyError("unknown-kid"))
-
-        token = _make_pqc_token_raw()
-        validator = TokenValidator(settings=_pqc_settings(), jwks_client=mock_jwks, revocation_cache=_no_revocations())
-
+    async def test_unknown_kid(self, mldsa65_keypair, make_pqc_token):
+        validator = _pqc_validator({})
+        validator._jwks_client.get_key = AsyncMock(side_effect=KeyError("unknown-kid"))
         with pytest.raises(TokenInvalidError, match="Invalid token"):
-            await validator.validate(token)
+            await validator.validate(make_pqc_token(mldsa65_keypair[1]))
 
     @pytest.mark.asyncio
-    async def test_pqc_mldsa87_dispatches(self):
-        mock_verifier = MagicMock()
-        mock_verifier.verify.return_value = True
-        mock_oqs = MagicMock()
-        mock_oqs.Signature.return_value = mock_verifier
-
-        pub_bytes = b"fake-public-key-87"
-        jwk = {"kty": "AKP", "kid": "pqc-key-87", "alg": "ML-DSA-87", "pub": _b64url_encode(pub_bytes)}
-        mock_jwks = AsyncMock(spec=JWKSClient)
-        mock_jwks.get_key = AsyncMock(return_value=jwk)
-
-        token = _make_pqc_token_raw(alg="ML-DSA-87", kid="pqc-key-87")
-        validator = TokenValidator(settings=_pqc_settings(), jwks_client=mock_jwks, revocation_cache=_no_revocations())
-
-        with patch.dict("sys.modules", {"oqs": mock_oqs}):
-            claims, raw = await validator.validate(token)
-            assert claims.sub == "user-123"
+    async def test_pqc_only_client_rejects_rs256(self, jwk_dict, make_token):
+        validator = _pqc_validator(jwk_dict, accepted_algorithms=("ML-DSA-87",))
+        with pytest.raises(TokenInvalidError, match="not accepted"):
+            await validator.validate(make_token())
 
 
 class TestRevokedToken:

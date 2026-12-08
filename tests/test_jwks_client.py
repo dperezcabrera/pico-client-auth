@@ -80,6 +80,23 @@ class TestGetKey:
             assert mock_http.get.call_count == 2
 
     @pytest.mark.asyncio
+    async def test_unknown_kids_do_not_drive_one_fetch_each(self, jwks_data):
+        client = JWKSClient(settings=_settings())
+        ctx, mock_http = _mock_http_client(jwks_data)
+
+        with patch("pico_client_auth.jwks_client.httpx.AsyncClient", return_value=ctx):
+            await client.get_key("test-key-1")
+            for kid in ("a", "b", "c"):
+                with pytest.raises(KeyError):
+                    await client.get_key(kid)
+            assert mock_http.get.call_count == 2
+
+            client._forced_at -= 11  # window elapsed: rotation is picked up again
+            with pytest.raises(KeyError):
+                await client.get_key("d")
+            assert mock_http.get.call_count == 3
+
+    @pytest.mark.asyncio
     async def test_ttl_expiration_triggers_refetch(self, jwks_data):
         client = JWKSClient(settings=_settings(jwks_ttl_seconds=0))
         ctx, mock_http = _mock_http_client(jwks_data)

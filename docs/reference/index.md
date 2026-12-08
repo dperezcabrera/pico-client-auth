@@ -33,6 +33,15 @@ Complete reference documentation for pico-client-auth's public API.
 
 ---
 
+## Issuer Keys
+
+| Name | Description |
+|------|-------------|
+| `load_keys(algorithm, key_dir)` | Returns the signing key first, then verification-only previous keys. Empty `key_dir` keeps the key in memory. |
+| `SigningKey` | `algorithm`, `kid`, `jwk`, `sign(claims) -> str`, `verify(token, audience, issuer) -> dict` (raises `jwt.PyJWTError`). |
+
+---
+
 ## Decorator Reference
 
 ### @allow_anonymous
@@ -139,7 +148,7 @@ class AuthClientSettings:
     audience: str = ""
     jwks_ttl_seconds: int = 300
     jwks_endpoint: str = ""
-    accepted_algorithms: tuple[str, ...] = ("RS256",)
+    accepted_algorithms: tuple[str, ...] = ("ML-DSA-87", "ML-DSA-65", "RS256")
 ```
 
 | Field | Type | Default | Description |
@@ -149,7 +158,7 @@ class AuthClientSettings:
 | `audience` | `str` | `""` | Expected JWT audience |
 | `jwks_ttl_seconds` | `int` | `300` | JWKS cache TTL (seconds) |
 | `jwks_endpoint` | `str` | `""` | JWKS URL (default: `{issuer}/api/v1/auth/jwks`) |
-| `accepted_algorithms` | `tuple[str, ...]` | `("RS256",)` | Accepted JWT signing algorithms (e.g. `RS256`, `ML-DSA-65`, `ML-DSA-87`) |
+| `accepted_algorithms` | `tuple[str, ...]` | `("ML-DSA-87", "ML-DSA-65", "RS256")` | Accepted JWT signing algorithms (e.g. `RS256`, `ML-DSA-65`, `ML-DSA-87`) |
 
 ---
 
